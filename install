@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP="firmngin-factory"
+REPO="${FIRMNGIN_FACTORY_REPO:-firmngin/factory-cli}"
+INSTALL_DIR="${FIRMNGIN_FACTORY_INSTALL_DIR:-$HOME/.local/bin}"
+REQUESTED_VERSION="${VERSION:-}"
+LOCAL_BINARY=""
+NO_MODIFY_PATH=false
+
+MUTED='\033[0;2m'
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[0;33m'
+NC='\033[0m'
+
+usage() {
+  cat <<EOF
+Install $APP from GitHub Releases.
+
+Usage:
+  ./install [options]
+
+Options:
+  -v, --version VERSION    Install a release version, for example 1.0.0 or v1.0.0
+  -b, --binary PATH        Install a local binary instead of downloading
+      --install-dir PATH   Install directory (default: ~/.local/bin)
+      --repo OWNER/REPO    GitHub repository (default: $REPO)
+      --no-modify-path     Do not update the shell PATH configuration
+  -h, --help               Show this help
+
+Private repository authentication:
+  Authenticate GitHub CLI with 'gh auth login', or export GH_TOKEN.
+  The token requires repository Contents: read permission.
+EOF
+}
+
+fail() {
+  printf "%bError:%b %s\n" "$RED" "$NC" "$*" >&2
+  exit 1
+}
+
+info() {
+  printf "%b%s%b\n" "$MUTED" "$*" "$NC"
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -v|--version)
+      [[ -n "${2:-}" ]] || fail "$1 requires a version"
+      REQUESTED_VERSION="$2"
+      shift 2
+      ;;
+    -b|--binary)
+      [[ -n "${2:-}" ]] || fail "$1 requires a file path"
+      LOCAL_BINARY="$2"
+      shift 2
+      ;;
+    --install-dir)
+      [[ -n "${2:-}" ]] || fail "$1 requires a directory"
+      INSTALL_DIR="$2"
+      shift 2
+      ;;
+    --repo)
+      [[ -n "${2:-}" ]] || fail "$1 requires OWNER/REPO"
+      REPO="$2"
+      shift 2
+      ;;
+    --no-modify-path)
+      NO_MODIFY_PATH=true
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      fail "unknown option: $1"
+      ;;
+  esac
+done
+
+case "$REPO" in
+  */*) ;;
+  *) fail "--repo must use OWNER/REPO format" ;;
+esac
+
+raw_os="$(uname -s)"
+case "$raw_os" in
+  Darwin) os="darwin" ;;
+  Linux) os="linux" ;;
+  MINGW*|MSYS*|CYGWIN*) os="windows" ;;
+  *) fail "unsupported operating system: $raw_os" ;;
+esac
+
+raw_arch="$(uname -m)"
+case "$raw_arch" in
+  x86_64|amd64) arch="amd64" ;;
+  arm64|aarch64) arch="arm64" ;;
+  *) fail "unsupported architecture: $raw_arch" ;;
+esac
+
+if [[ "$os" == "windows" && "$arch" != "amd64" ]]; then
+  fail "unsupported OS/architecture: $os/$arch"
+fi
+
+binary_name="$APP"
+asset_name="$APP-$os-$arch"
+if [[ "$os" == "windows" ]]; then
+  binary_name="$APP.exe"
+  asset_name="$asset_name.exe"
+fi
+
+mkdir -p "$INSTALL_DIR"
+tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/${APP}-install.XXXXXX")"
+trap 'rm -rf "$tmp_dir"' EXIT
+
+verify_checksum() {
+  local file="$1"
+  local checksums="$2"
+  local expected actual
+  expected="$(awk -v name="$(basename "$file")" '$2 == name || $2 == "*" name { print $1; exit }' "$checksums")"
+  [[ -n "$expected" ]] || fail "checksum for $(basename "$file") is missing"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$file" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$file" | awk '{print $1}')"
+  else
+    fail "sha256sum or shasum is required"
+  fi
+  [[ "$actual" == "$expected" ]] || fail "checksum verification failed for $(basename "$file")"
+}
+
+if [[ -n "$LOCAL_BINARY" ]]; then
+  [[ -f "$LOCAL_BINARY" ]] || fail "binary not found: $LOCAL_BINARY"
+  cp "$LOCAL_BINARY" "$tmp_dir/$binary_name"
+  version_label="local"
+else
+  command -v curl >/dev/null 2>&1 || fail "curl is required"
+
+  token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+  use_gh=false
+  if command -v gh >/dev/null 2>&1; then
+    if [[ -n "$token" ]] || gh auth status >/dev/null 2>&1; then
+      use_gh=true
+    fi
+  fi
+
+  if [[ -n "$token" && "$use_gh" != true ]]; then
+    fail "a token was provided, but GitHub CLI is required for private release downloads"
+  fi
+
+  if [[ "$use_gh" == true ]]; then
+    if [[ -n "$token" ]]; then
+      export GH_TOKEN="$token"
+    fi
+    if [[ -n "$REQUESTED_VERSION" ]]; then
+      tag="v${REQUESTED_VERSION#v}"
+    else
+      tag="$(gh api "repos/$REPO/releases/latest" --jq '.tag_name')"
+    fi
+    [[ -n "$tag" ]] || fail "unable to determine the latest release"
+    info "Downloading $APP $tag for $os/$arch..."
+    gh release download "$tag" --repo "$REPO" --pattern "$asset_name" --pattern "checksums.txt" --dir "$tmp_dir" --clobber
+  else
+    if [[ -n "$REQUESTED_VERSION" ]]; then
+      tag="v${REQUESTED_VERSION#v}"
+    else
+      release_json="$(curl -fsSL -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$REPO/releases/latest")" || fail "unable to read the latest public release"
+      tag="$(printf '%s' "$release_json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+    fi
+    [[ -n "$tag" ]] || fail "unable to determine the latest release"
+    info "Downloading $APP $tag for $os/$arch..."
+    base_url="https://github.com/$REPO/releases/download/$tag"
+    curl -fL --progress-bar "$base_url/$asset_name" -o "$tmp_dir/$asset_name"
+    curl -fsSL "$base_url/checksums.txt" -o "$tmp_dir/checksums.txt"
+  fi
+
+  [[ -f "$tmp_dir/$asset_name" ]] || fail "release asset not found: $asset_name"
+  [[ -f "$tmp_dir/checksums.txt" ]] || fail "release checksums.txt is missing"
+  verify_checksum "$tmp_dir/$asset_name" "$tmp_dir/checksums.txt"
+  mv "$tmp_dir/$asset_name" "$tmp_dir/$binary_name"
+  version_label="$tag"
+fi
+
+chmod 755 "$tmp_dir/$binary_name"
+mv "$tmp_dir/$binary_name" "$INSTALL_DIR/$binary_name"
+
+add_path_line() {
+  local file="$1"
+  local line="$2"
+  if [[ -f "$file" ]] && grep -Fqx "$line" "$file"; then
+    return
+  fi
+  touch "$file"
+  printf '\n# firmngin-factory\n%s\n' "$line" >> "$file"
+  info "Added $INSTALL_DIR to PATH in $file"
+}
+
+if [[ "$NO_MODIFY_PATH" != true && ":$PATH:" != *":$INSTALL_DIR:"* ]]; then
+  shell_name="$(basename "${SHELL:-sh}")"
+  case "$shell_name" in
+    zsh) add_path_line "${ZDOTDIR:-$HOME}/.zshrc" "export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+    bash) add_path_line "$HOME/.bashrc" "export PATH=\"$INSTALL_DIR:\$PATH\"" ;;
+    fish)
+      fish_config="$HOME/.config/fish/config.fish"
+      mkdir -p "$(dirname "$fish_config")"
+      add_path_line "$fish_config" "fish_add_path $INSTALL_DIR"
+      ;;
+    *)
+      printf "%bAdd this directory to PATH:%b export PATH=\"%s:\$PATH\"\n" "$YELLOW" "$NC" "$INSTALL_DIR"
+      ;;
+  esac
+fi
+
+printf "\n%bInstalled %s %s%b\n" "$GREEN" "$APP" "$version_label" "$NC"
+printf "Binary: %s/%s\n" "$INSTALL_DIR" "$binary_name"
+printf "Run:    %s\n\n" "$APP"
