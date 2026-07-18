@@ -1,28 +1,48 @@
-# firmngin-factory CLI
+# Firmngin Factory CLI
 
-Public releases and installer for the Firmngin factory-line CLI.
+Flash and provision Firmngin devices on a factory production line.
 
-The application source is maintained separately. This repository contains the
-public installer and compiled release binaries only.
-
-## Install
+## 1. Installation
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/firmngin/factory-cli/main/install | bash
 ```
 
-Install a specific release:
+Restart your terminal, then confirm the command is available:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/firmngin/factory-cli/main/install \
-  | bash -s -- --version 0.1.0
+firmngin-factory --help
 ```
 
-Supported release targets:
+Supported platforms: macOS and Linux on amd64/arm64, and Windows amd64 through
+Git Bash. Flashing requires `esptool`:
 
-- macOS amd64 and arm64
-- Linux amd64 and arm64
-- Windows amd64 through Git Bash
+```bash
+pip install esptool
+```
 
-Downloaded binaries are verified against the release `checksums.txt` before
-installation.
+## 2. How to use Factory CLI
+
+Sign in and open the interactive factory interface:
+
+```bash
+firmngin-factory login
+firmngin-factory
+```
+
+In the interface, select your workspace, production batch, Master Fleet
+firmware, and serial port. The CLI downloads and verifies the firmware, flashes
+the board, injects its device identity, and updates the provisioning status.
+
+For non-interactive provisioning:
+
+```bash
+firmngin-factory unit provision \
+  --workspace "WORKSPACE_ID" \
+  --port "/dev/ttyUSB0" \
+  --secret-id "DEVICE_SECRET_ID" \
+  --firmware-code "FIRMWARE_CODE"
+```
+
+Use a factory firmware built with `FIRMNGIN_FACTORY_SERIAL=1`. Master Fleet
+firmware must be a complete `.merged.bin` image.
