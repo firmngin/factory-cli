@@ -7,6 +7,9 @@ INSTALL_DIR="${FIRMNGIN_FACTORY_INSTALL_DIR:-$HOME/.local/bin}"
 REQUESTED_VERSION="${VERSION:-}"
 LOCAL_BINARY=""
 NO_MODIFY_PATH=false
+NO_ALIAS="${FIRMNGIN_FACTORY_NO_ALIAS:-false}"
+ALIAS_NAME="ff"
+ALIAS_CREATED=false
 
 MUTED='\033[0;2m'
 GREEN='\033[0;32m'
@@ -29,6 +32,7 @@ Options:
       --install-dir PATH   Install directory (default: ~/.local/bin)
       --repo OWNER/REPO    GitHub repository (default: $REPO)
       --no-modify-path     Do not update the shell PATH configuration
+      --no-alias           Do not create the $ALIAS_NAME shortcut
   -h, --help               Show this help
 
 Private repository authentication:
@@ -70,6 +74,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-modify-path)
       NO_MODIFY_PATH=true
+      shift
+      ;;
+    --no-alias)
+      NO_ALIAS=true
       shift
       ;;
     -h|--help)
@@ -197,6 +205,44 @@ fi
 chmod 755 "$tmp_dir/$binary_name"
 mv "$tmp_dir/$binary_name" "$INSTALL_DIR/$binary_name"
 
+install_alias() {
+  local alias_path="$INSTALL_DIR/$ALIAS_NAME"
+  if [[ "$os" == "windows" ]]; then
+    local cmd_path="$INSTALL_DIR/$ALIAS_NAME.cmd"
+    if [[ -e "$alias_path" && ! -L "$alias_path" ]] && ! grep -Fq "$binary_name" "$alias_path" 2>/dev/null; then
+      info "Skipped alias $ALIAS_NAME: $alias_path already exists"
+      return
+    fi
+    if [[ -e "$cmd_path" ]] && ! grep -Fq "$binary_name" "$cmd_path" 2>/dev/null; then
+      info "Skipped alias $ALIAS_NAME: $cmd_path already exists"
+      return
+    fi
+    printf '#!/bin/sh\nexec "$(dirname "$0")/%s" "$@"\n' "$binary_name" > "$alias_path"
+    chmod 755 "$alias_path"
+    printf '@echo off\r\n"%%~dp0%s" %%*\r\n' "$binary_name" > "$cmd_path"
+    ALIAS_CREATED=true
+    return
+  fi
+  if [[ -e "$alias_path" && ! -L "$alias_path" ]]; then
+    info "Skipped alias $ALIAS_NAME: $alias_path already exists"
+    return
+  fi
+  if [[ -L "$alias_path" ]]; then
+    local current
+    current="$(readlink "$alias_path")"
+    if [[ "$current" != "$binary_name" && "$current" != "$INSTALL_DIR/$binary_name" ]]; then
+      info "Skipped alias $ALIAS_NAME: $alias_path points to $current"
+      return
+    fi
+  fi
+  ln -sf "$binary_name" "$alias_path"
+  ALIAS_CREATED=true
+}
+
+if [[ "$NO_ALIAS" != true ]]; then
+  install_alias
+fi
+
 add_path_line() {
   local file="$1"
   local line="$2"
@@ -226,4 +272,9 @@ fi
 
 printf "\n%bInstalled %s %s%b\n" "$GREEN" "$APP" "$version_label" "$NC"
 printf "Binary: %s/%s\n" "$INSTALL_DIR" "$binary_name"
-printf "Run:    %s\n\n" "$APP"
+if [[ "$ALIAS_CREATED" == true ]]; then
+  printf "Alias:  %s/%s\n" "$INSTALL_DIR" "$ALIAS_NAME"
+  printf "Run:    %s or %s\n\n" "$APP" "$ALIAS_NAME"
+else
+  printf "Run:    %s\n\n" "$APP"
+fi

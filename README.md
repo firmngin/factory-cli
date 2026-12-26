@@ -12,7 +12,12 @@ Restart your terminal, then confirm the command is available:
 
 ```bash
 firmngin-factory --help
+ff --help
 ```
+
+The installer also creates an `ff` shortcut in the same directory. On Windows
+it writes `ff` for Git Bash and `ff.cmd` for cmd/PowerShell. Pass `--no-alias`
+to skip it; an unrelated existing `ff` is never overwritten.
 
 Supported platforms: macOS and Linux on amd64/arm64, and Windows amd64/arm64
 through Git Bash. Flashing requires `esptool`:
