@@ -5,7 +5,7 @@ Flash and provision Firmngin devices on a factory production line.
 ## 1. Installation
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/firmngin/factory-cli/main/install | bash
+curl -fsSL https://firmngin.dev/install | bash
 ```
 
 Restart your terminal, then confirm the command is available:
@@ -14,8 +14,8 @@ Restart your terminal, then confirm the command is available:
 firmngin-factory --help
 ```
 
-Supported platforms: macOS and Linux on amd64/arm64, and Windows amd64 through
-Git Bash. Flashing requires `esptool`:
+Supported platforms: macOS and Linux on amd64/arm64, and Windows amd64/arm64
+through Git Bash. Flashing requires `esptool`:
 
 ```bash
 pip install esptool

@@ -19,6 +19,8 @@ usage() {
 Install $APP from GitHub Releases.
 
 Usage:
+  curl -fsSL https://firmngin.dev/install | bash
+  curl -fsSL https://firmngin.dev/install | bash -s -- --version 1.0.0
   ./install [options]
 
 Options:
@@ -100,8 +102,17 @@ case "$raw_arch" in
   *) fail "unsupported architecture: $raw_arch" ;;
 esac
 
-if [[ "$os" == "windows" && "$arch" != "amd64" ]]; then
-  fail "unsupported OS/architecture: $os/$arch"
+if [[ "$os" == "darwin" && "$arch" == "amd64" ]]; then
+  if [[ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" == "1" ]]; then
+    arch="arm64"
+  fi
+fi
+
+# Git Bash and MSYS2 report x86_64 on Windows ARM64 devices.
+if [[ "$os" == "windows" && "$arch" == "amd64" ]]; then
+  if [[ "$raw_os" == *-ARM64 || "${PROCESSOR_IDENTIFIER:-}" == ARM* ]]; then
+    arch="arm64"
+  fi
 fi
 
 binary_name="$APP"
